@@ -25,15 +25,16 @@ The hard case is **slow-drift spoofing**: the fake position moves gradually enou
 
 ## Roadmap
 
-- [ ] PX4 built from source, SITL and failure injection explored
+- [x] PX4 built from source, SITL and failure injection explored
 - [ ] Spoofer in simulated GPS (naive + consistent attacker)
 - [ ] Data collection and feature analysis
 - [ ] `gnss_integrity` detector module
 - [ ] Autonomous response (land) + QGroundControl warning
 - [ ] Evaluation harness, results and plots
 - [ ] Degraded link tests (latency/packet loss between vehicle and ground station)
-- [ ] *Phase 2:* camera-based landing on a moving platform (AprilTag)
-- [ ] *Phase 3:* switch from GNSS navigation to vision landing on detection
+- [ ] *Phase 2:* multi-drone resilience: spoofed drones follow the most recent healthy drone using a GNSS-independent relative measurement, then operator takeover, then descend
+- [ ] *Phase 3:* camera-based landing on a moving platform (AprilTag)
+- [ ] *Phase 4:* switch from GNSS navigation to vision landing on a known safe landing spot on detection
 
 ## Scope and limitations
 
