@@ -3,6 +3,7 @@
 #
 # Usage: scripts/spoof_hover_test.sh <name> <mode 0=naive|1=consistent> <rate m/s> <ramp s> [dir deg] [attack s]
 # Example: scripts/spoof_hover_test.sh consistent_0p5_r30 1 0.5 30 0 90
+# Optional: SITL_WORLD=<gz world> to fly in another world (default: default)
 #
 # Sequence: start SITL headless + stand-in GCS -> take off to 10 m -> hover 20 s
 # -> enable the attack (SPF_EN=1) for <attack s> seconds -> stop SITL.
@@ -30,7 +31,7 @@ trap stop_sitl EXIT
 if pgrep -x px4 > /dev/null; then echo "[spoof_test] PX4 already running, stop it first" >&2; exit 1; fi
 
 # Keep stdin open so the pxh> shell doesn't exit
-( sleep 3600 | "$REPO_ROOT/scripts/run_sitl.sh" --headless > "$CONSOLE" 2>&1 ) &
+( sleep 3600 | "$REPO_ROOT/scripts/run_sitl.sh" --headless ${SITL_WORLD:+--world "$SITL_WORLD"} > "$CONSOLE" 2>&1 ) &
 SITL_PID=$!
 for _ in $(seq 1 180); do grep -q "Startup script returned successfully" "$CONSOLE" 2>/dev/null && break; sleep 1; done
 grep -q "Startup script returned successfully" "$CONSOLE" || { echo "[spoof_test] SITL did not start"; exit 1; }
