@@ -1,0 +1,217 @@
+Configurable simulated GPS noise in gz_bridge (px4-gnss-spoofing-defense)
+
+PX4's simulated GPS noise is hardcoded at ~2 cm (RTK level) and uses an
+unseeded rand(), so every run gets the same noise. A real standalone receiver
+is off by metres, with errors that change slowly. This adds an optional,
+configurable first-order Gauss-Markov noise model with its own seeded
+generator:
+
+- SIM_GZ_GPS_PSTD / SIM_GZ_GPS_PTAU: position error std (m) and correlation time (s)
+- SIM_GZ_GPS_VSTD / SIM_GZ_GPS_VTAU: velocity error std (m/s) and correlation time (s)
+- SIM_GZ_GPS_SEED: random seed
+
+With PSTD = VSTD = 0 (default) PX4's original noise model is used unchanged.
+Applied before the spoofing attack (patch 0001), as in a real receiver.
+
+Applies to PX4 v1.18.0 on top of patch 0001. Apply with scripts/apply_patches.sh.
+
+diff --git a/src/modules/simulation/gz_bridge/GZBridge.cpp b/src/modules/simulation/gz_bridge/GZBridge.cpp
+index 061c6b7bf4..75c6820c7a 100644
+--- a/src/modules/simulation/gz_bridge/GZBridge.cpp
++++ b/src/modules/simulation/gz_bridge/GZBridge.cpp
+@@ -674,6 +674,58 @@ void GZBridge::applyGnssSpoofing(hrt_abstime timestamp, double &latitude, double
+ 	_gnss_spoof_status_pub.publish(status);
+ }
+ 
++void GZBridge::addConfigurableGpsNoise(hrt_abstime timestamp, double &latitude, double &longitude, double &altitude,
++				       float &vel_north, float &vel_east, float &vel_down)
++{
++	// First-order Gauss-Markov noise per axis: x <- a*x + sigma*sqrt(1 - a^2)*w,
++	// a = exp(-dt/tau), w ~ N(0, 1). Stationary std = sigma, correlation time = tau
++	// (tau = 0 gives white noise). Uses its own seeded generator.
++	const int32_t seed = _sim_gz_gps_seed.get();
++
++	if (!_cfg_noise_initialized || seed != _cfg_noise_seed) {
++		_cfg_noise_rng.seed(static_cast<uint32_t>(seed));
++		_cfg_noise_seed = seed;
++		_cfg_noise_initialized = false;
++	}
++
++	const float dt = _cfg_noise_initialized ? 1e-6f * static_cast<float>(timestamp - _cfg_noise_timestamp) : 0.f;
++	_cfg_noise_timestamp = timestamp;
++
++	auto gauss_markov = [&](float & x, float sigma, float tau) {
++		if (!_cfg_noise_initialized) {
++			x = sigma * _cfg_noise_normal(_cfg_noise_rng); // start in steady state
++
++		} else {
++			const float a = (tau > 0.f) ? expf(-dt / tau) : 0.f;
++			x = a * x + sigma * sqrtf(1.f - a * a) * _cfg_noise_normal(_cfg_noise_rng);
++		}
++	};
++
++	const float pos_std = _sim_gz_gps_pstd.get();
++	const float pos_tau = _sim_gz_gps_ptau.get();
++	const float vel_std = _sim_gz_gps_vstd.get();
++	const float vel_tau = _sim_gz_gps_vtau.get();
++
++	gauss_markov(_cfg_pos_noise(0), pos_std, pos_tau);
++	gauss_markov(_cfg_pos_noise(1), pos_std, pos_tau);
++	gauss_markov(_cfg_pos_noise(2), 1.5f * pos_std, pos_tau); // vertical is worse, as in the default model
++	gauss_markov(_cfg_vel_noise(0), vel_std, vel_tau);
++	gauss_markov(_cfg_vel_noise(1), vel_std, vel_tau);
++	gauss_markov(_cfg_vel_noise(2), 1.2f * vel_std, vel_tau);
++	_cfg_noise_initialized = true;
++
++	// Horizontal offset in the local north/east plane (correct at any latitude)
++	float north = 0.f;
++	float east = 0.f;
++	_pos_ref.project(latitude, longitude, north, east);
++	_pos_ref.reproject(north + _cfg_pos_noise(0), east + _cfg_pos_noise(1), latitude, longitude);
++	altitude += static_cast<double>(_cfg_pos_noise(2));
++
++	vel_north += _cfg_vel_noise(0);
++	vel_east += _cfg_vel_noise(1);
++	vel_down += _cfg_vel_noise(2);
++}
++
+ void GZBridge::addGpsNoise(double &latitude, double &longitude, double &altitude,
+ 			   float &vel_north, float &vel_east, float &vel_down)
+ {
+@@ -735,8 +787,14 @@ void GZBridge::navSatCallback(const gz::msgs::NavSat &msg)
+ 	gps_truth.alt = altitude;
+ 	_gpos_ground_truth_pub.publish(gps_truth);
+ 
+-	// Apply noise model (based on ublox F9P)
+-	addGpsNoise(latitude, longitude, altitude, vel_north, vel_east, vel_down);
++	if (_sim_gz_gps_pstd.get() > 0.f || _sim_gz_gps_vstd.get() > 0.f) {
++		// Configurable noise model (px4-gnss-spoofing-defense)
++		addConfigurableGpsNoise(timestamp, latitude, longitude, altitude, vel_north, vel_east, vel_down);
++
++	} else {
++		// Apply noise model (based on ublox F9P)
++		addGpsNoise(latitude, longitude, altitude, vel_north, vel_east, vel_down);
++	}
+ 
+ 	// Simulated spoofing attack: applied to the receiver output, after the
+ 	// ground truth above has been published
+diff --git a/src/modules/simulation/gz_bridge/GZBridge.hpp b/src/modules/simulation/gz_bridge/GZBridge.hpp
+index c0ee1e4b6a..e1d827b6d7 100644
+--- a/src/modules/simulation/gz_bridge/GZBridge.hpp
++++ b/src/modules/simulation/gz_bridge/GZBridge.hpp
+@@ -39,6 +39,8 @@
+ #include "GZGimbal.hpp"
+ #include "GnssSpoofer.hpp"
+ 
++#include <random>
++
+ #include <px4_platform_common/atomic.h>
+ #include <px4_platform_common/defines.h>
+ #include <px4_platform_common/module.h>
+@@ -143,6 +145,11 @@ private:
+ 	void addGpsNoise(double &latitude, double &longitude, double &altitude,
+ 			 float &vel_north, float &vel_east, float &vel_down);
+ 
++	// Configurable GPS noise (px4-gnss-spoofing-defense): used instead of
++	// addGpsNoise() when SIM_GZ_GPS_PSTD or SIM_GZ_GPS_VSTD is > 0.
++	void addConfigurableGpsNoise(hrt_abstime timestamp, double &latitude, double &longitude, double &altitude,
++				     float &vel_north, float &vel_east, float &vel_down);
++
+ 	// Simulated GNSS spoofing attack (px4-gnss-spoofing-defense): applies the
+ 	// attacker's horizontal offsets and publishes the ground truth.
+ 	void applyGnssSpoofing(hrt_abstime timestamp, double &latitude, double &longitude,
+@@ -207,7 +214,21 @@ private:
+ 
+ 	GnssSpoofer _gnss_spoofer{};
+ 
++	// Configurable GPS noise model state (addConfigurableGpsNoise)
++	std::mt19937 _cfg_noise_rng{};
++	std::normal_distribution<float> _cfg_noise_normal{0.f, 1.f};
++	matrix::Vector3f _cfg_pos_noise{};
++	matrix::Vector3f _cfg_vel_noise{};
++	hrt_abstime _cfg_noise_timestamp{0};
++	int32_t _cfg_noise_seed{0};
++	bool _cfg_noise_initialized{false};
++
+ 	DEFINE_PARAMETERS(
++		(ParamFloat<px4::params::SIM_GZ_GPS_PSTD>) _sim_gz_gps_pstd,
++		(ParamFloat<px4::params::SIM_GZ_GPS_PTAU>) _sim_gz_gps_ptau,
++		(ParamFloat<px4::params::SIM_GZ_GPS_VSTD>) _sim_gz_gps_vstd,
++		(ParamFloat<px4::params::SIM_GZ_GPS_VTAU>) _sim_gz_gps_vtau,
++		(ParamInt<px4::params::SIM_GZ_GPS_SEED>) _sim_gz_gps_seed,
+ 		(ParamInt<px4::params::SPF_EN>) _spf_en,
+ 		(ParamInt<px4::params::SPF_MODE>) _spf_mode,
+ 		(ParamFloat<px4::params::SPF_RATE>) _spf_rate,
+diff --git a/src/modules/simulation/gz_bridge/parameters.yaml b/src/modules/simulation/gz_bridge/parameters.yaml
+index 5551e6ff19..a544c2cce7 100644
+--- a/src/modules/simulation/gz_bridge/parameters.yaml
++++ b/src/modules/simulation/gz_bridge/parameters.yaml
+@@ -74,6 +74,68 @@ parameters:
+         1: Enabled
+       default: 1
+       reboot_required: true
++- group: Simulation GPS noise
++  definitions:
++    SIM_GZ_GPS_PSTD:
++      description:
++        short: Simulated GPS position noise std (configurable model)
++        long: If this or SIM_GZ_GPS_VSTD is > 0, a configurable first-order
++          Gauss-Markov noise model replaces the default GPS noise model. Std of
++          the north and east position error; the vertical error uses 1.5 times
++          this value. 0 together with SIM_GZ_GPS_VSTD = 0 keeps the default model.
++      type: float
++      default: 0.0
++      min: 0.0
++      max: 50.0
++      unit: m
++      decimal: 2
++      increment: 0.1
++    SIM_GZ_GPS_PTAU:
++      description:
++        short: Simulated GPS position noise correlation time
++        long: Correlation time of the position error in the configurable model.
++          Real receivers' position errors change slowly (minutes). 0 gives white
++          noise.
++      type: float
++      default: 120.0
++      min: 0.0
++      max: 3600.0
++      unit: s
++      decimal: 1
++      increment: 1.0
++    SIM_GZ_GPS_VSTD:
++      description:
++        short: Simulated GPS velocity noise std (configurable model)
++        long: Std of the north and east velocity error in the configurable model;
++          the vertical error uses 1.2 times this value.
++      type: float
++      default: 0.0
++      min: 0.0
++      max: 10.0
++      unit: m/s
++      decimal: 3
++      increment: 0.01
++    SIM_GZ_GPS_VTAU:
++      description:
++        short: Simulated GPS velocity noise correlation time
++        long: Correlation time of the velocity error in the configurable model.
++          0 gives white noise.
++      type: float
++      default: 0.5
++      min: 0.0
++      max: 600.0
++      unit: s
++      decimal: 2
++      increment: 0.1
++    SIM_GZ_GPS_SEED:
++      description:
++        short: Simulated GPS noise random seed (configurable model)
++        long: Seed of the configurable noise model's random generator, so runs
++          can differ but stay reproducible. Takes effect immediately when changed.
++      type: int32
++      default: 0
++      min: 0
++      max: 2147483647
+ - group: Simulation GNSS spoofing
+   definitions:
+     SPF_EN:
