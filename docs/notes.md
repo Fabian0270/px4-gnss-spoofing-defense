@@ -83,7 +83,7 @@ Also available for cross-sensor checks: `estimator_aid_src_baro_hgt` (barometer 
 
 ## 5. Logging
 
-- Topic selection: `src/modules/logger/logged_topics.cpp`. `SDLOG_PROFILE` (default 0 = default set) adds topic groups (bit 1 = estimator replay, etc.). **[source]**
+- Topic selection: `src/modules/logger/logged_topics.cpp`. `SDLOG_PROFILE` is a bitmask of topic groups (bit 0 default set, bit 1 estimator replay, bit 7 vision/avoidance, …). **SITL sets it to 131 = default + estimator replay + vision/avoidance** (`ROMFS/px4fmu_common/init.d-posix/rcS`). The estimator-replay group is why `vehicle_gps_position` is logged at the full GPS rate. **[source]**
 - In SITL builds (`CONFIG_ARCH_BOARD_PX4_SITL`), the default set additionally logs the ground-truth topics and all `estimator*` topics at up to 100 Hz. **[source]** In SITL the logger runs from boot (`mode=all`), so a log exists even without arming. **[SITL]**
 - Measured rates in a real SITL log (`gz_x500`, default `SDLOG_PROFILE`): **[SITL]**
 
@@ -95,11 +95,12 @@ Also available for cross-sensor checks: `estimator_aid_src_baro_hgt` (barometer 
   | `estimator_innovations`, `_test_ratios`, `_variances`, `estimator_status` | 100 Hz | |
   | `estimator_status_flags` | ~1 Hz | published on change only |
   | `vehicle_gps_position` | 30 Hz | the GPS data EKF2 uses (after the sensors module) |
-  | `sensor_gps` | **1 Hz** | raw driver output; add to `logger_topics.txt` in Session 1 if needed |
+  | `sensor_gps` | 1 Hz by default; **30 Hz** with `config/logger_topics.txt` (Session 1) | raw simulated receiver output, after the spoofer |
+  | `gnss_spoof_status` | 30 Hz (via `config/logger_topics.txt`) | spoofer ground truth (Session 1) |
   | `vehicle_global_position_groundtruth` | 10 Hz | true lat/lon/alt |
   | `vehicle_local_position_groundtruth` | 50 Hz | true local position: compare with `vehicle_local_position` (125 Hz) |
   | `failure_injection` | not logged | |
-- **Adding custom topics without editing the submodule:** the logger reads `PX4_STORAGEDIR/etc/logging/logger_topics.txt`, one topic per line: `<topic_name> [<interval_ms> [<instance>]]`. Topics in it are added **on top of** the profile's topics. In SITL, `PX4_STORAGEDIR` is the rootfs directory, i.e. `build/px4_sitl_default/rootfs/etc/logging/logger_topics.txt`. Plan: keep the list in this repo and have `scripts/run_sitl.sh` copy it there before start (Session 1). **[source]**
+- **Adding custom topics without editing the submodule:** the logger reads `PX4_STORAGEDIR/etc/logging/logger_topics.txt`, one topic per line: `<topic_name> [<interval_ms> [<instance>]]`. Topics in it are added **on top of** the profile's topics (the profile is applied first; the default set is only used as a fallback when the profile is 0 and the file is empty). In SITL, `PX4_STORAGEDIR` is the rootfs directory, i.e. `build/px4_sitl_default/rootfs/etc/logging/logger_topics.txt`; `rootfs/etc` links to `build/px4_sitl_default/etc`, a build-time copy, not the PX4 sources. This repo keeps the list in `config/logger_topics.txt`, and `scripts/run_sitl.sh` copies it there before every start. **[source + SITL]**
 
 ## 6. Log replay
 
@@ -115,3 +116,25 @@ PX4 parameter names are limited to **16 characters**; the parameter parser rejec
 - **Arming needs a ground station:** PX4 v1.18 refuses to arm with "Preflight Fail: No connection to the GCS" until it receives GCS heartbeats (data-link check, `NAV_DLL_ACT`). Session 0's test used a minimal pymavlink heartbeat sender on the QGC port (14550); the Session 2 scenario runner will take that role. **[SITL]**
 - **Stopping SITL from scripts:** `px4-shutdown` from another terminal hung waiting for a reply. Sending SIGINT to the `px4` process stopped it cleanly (logger closed the file), after which `gz sim` must be stopped separately. The Session 2 batch runner needs a reliable stop routine. **[SITL]**
 - **OpenCV:** this machine has a broken self-built OpenCV 4.9 under `/usr/local` (its CMake files point to a missing `liblibprotobuf.a`), which breaks PX4's CMake configure via the gz optical-flow plugin. The scripts point CMake at the distro OpenCV instead (`scripts/px4_env.sh`, override with `PX4_OPENCV_DIR`). **[SITL]**
+
+## 9. How EKF2 responds to the simulated spoofer (Session 1)
+
+**Setup:** `gz_x500` hovering at 10 m in Hold mode, default EKF2 parameters, attack toward north for 90 s. One flight per case, made with `scripts/spoof_hover_test.sh`; table and plot from `analysis/session1_ekf2_response.py` (`results/session1_ekf2_response.md`, `results/session1_ekf2_response.png`). **[SITL]**
+
+| Attacker | Drift rate | GNSS pos / vel samples rejected | Max GNSS pos test ratio | Max GNSS vel test ratio | True position error after 90 s |
+|---|---|---|---|---|---|
+| Naive | 0.1 / 0.5 / 2.0 m/s | 0% / 0% in all | 0.004 / 0.065 / **0.966** | 0.002 / 0.011 / 0.13 | 8.8 / 43.8 / 175 m |
+| Consistent, no ramp | 0.1 / 0.5 / 2.0 m/s | 0% / 0% in all | ≤ 0.004 | 0.004 / 0.055 / **0.976** (at onset) | 9.0 / 44.9 / 179.6 m |
+| Consistent, 30 s ramp | 0.1 / 0.5 / 2.0 m/s | 0% / 0% in all | ≤ 0.0005 | ≤ 0.003 | 7.5 / 37.4 / 149.6 m |
+
+(Test ratio ≥ 1 means EKF2 rejects the sample. The ramp cases end with smaller errors only because the drift is slower during the first 30 s.)
+
+**Findings:**
+1. **EKF2 rejects none of these attacks.** In all 9 cases: no rejected GNSS sample, no position reset, GNSS fusion never stopped, no failsafe. The position controller holds the *estimated* position, so the vehicle is dragged opposite to the spoofed drift: up to ~180 m in 90 s, while the estimate says it hasn't moved. This is the gap the project targets.
+2. **Naive attacker: a steady, signed position-innovation bias.** Because the reported velocity stays true, EKF2's position estimate lags slightly behind the drifting GNSS position, giving a constant innovation in the drift direction. Its test ratio settles at a level that grows with the square of the drift rate (0.003 → 0.065 → 0.97 for 0.1 → 0.5 → 2.0 m/s), so EKF2 would only start rejecting just above ~2 m/s. Below that, a persistent bias that stays *inside* the gate is exactly what a CUSUM can accumulate: the most promising feature for Session 3.
+3. **Consistent attacker: invisible to EKF2's GNSS checks.** The position test ratio stays at the noise floor (~1e-4) and the true error equals the attacker's offset exactly: EKF2 follows the attacker completely. The only visible trace is the **velocity step at onset** without a ramp (velocity test ratio 0.976 at 2 m/s, 0.055 at 0.5 m/s, decaying within ~10 s). **A 30 s ramp removes it** (≤ 0.003 at 2 m/s, about 400× smaller). This confirms the hard case: detecting it needs information that doesn't come from GNSS itself (IMU/accelerometer consistency, barometer for altitude attacks, etc.); Session 3 decides.
+
+**Caveats:**
+- Hover only. Moving flight (Session 2) may change the innovation behaviour.
+- One flight per case and one drift direction (north); direction shouldn't matter in hover, but Session 2's dataset covers several.
+- Simulated GPS noise is ~2 cm (§2), so EKF2's noise floor is unrealistically low. Test ratios scale with innovation²/innovation variance, and the innovation variance is set by EKF2's assumed GNSS noise (`EKF2_GPS_P_NOISE` = 0.5 m), not by the actual simulation noise, so the attack-induced bias levels above should carry over; the *noise around them* will be larger on real hardware, which makes small biases harder to separate.
