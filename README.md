@@ -26,7 +26,7 @@ The hard case is **slow-drift spoofing**: the fake position moves gradually enou
 ## Roadmap
 
 - [x] PX4 built from source, SITL and failure injection explored
-- [ ] Spoofer in simulated GPS (naive + consistent attacker)
+- [x] Spoofer in simulated GPS (naive + consistent attacker)
 - [ ] Data collection and feature analysis
 - [ ] `gnss_integrity` detector module
 - [ ] Autonomous response (land) + QGroundControl warning

@@ -1,0 +1,354 @@
+Simulated GNSS spoofing attack in gz_bridge (px4-gnss-spoofing-defense)
+
+Adds a configurable spoofing attack to the simulated GNSS receiver output in
+gz_bridge: after the noise model, before sensor_gps is published. The true
+position is published as ground truth before the attack is applied.
+
+- GnssSpoofer.hpp: attack math (horizontal drift with a linear ramp; naive =
+  position only, consistent = position + velocity). No PX4 dependencies.
+- GZBridge: applyGnssSpoofing() shifts lat/lon via MapProjection and adds the
+  velocity offset; publishes gnss_spoof_status (out-of-tree message in this
+  repo's msg/, so build with EXTERNAL_MODULES_LOCATION=<repo root>).
+- parameters.yaml: SPF_EN, SPF_MODE, SPF_RATE, SPF_DIR, SPF_RAMP, SPF_DELAY.
+
+Applies to PX4 v1.18.0. Apply with scripts/apply_patches.sh.
+
+diff --git a/src/modules/simulation/gz_bridge/CMakeLists.txt b/src/modules/simulation/gz_bridge/CMakeLists.txt
+index a58967f881..f35eb726b1 100644
+--- a/src/modules/simulation/gz_bridge/CMakeLists.txt
++++ b/src/modules/simulation/gz_bridge/CMakeLists.txt
+@@ -68,6 +68,7 @@ if (gz-transport_FOUND)
+ 			GZMixingInterfaceWheel.hpp
+ 			GZGimbal.cpp
+ 			GZGimbal.hpp
++			GnssSpoofer.hpp
+ 		DEPENDS
+ 			drivers_accelerometer
+ 			drivers_gyroscope
+diff --git a/src/modules/simulation/gz_bridge/GZBridge.cpp b/src/modules/simulation/gz_bridge/GZBridge.cpp
+index 21279f04a8..061c6b7bf4 100644
+--- a/src/modules/simulation/gz_bridge/GZBridge.cpp
++++ b/src/modules/simulation/gz_bridge/GZBridge.cpp
+@@ -632,6 +632,48 @@ float GZBridge::generate_wgn()
+ 	return X;
+ }
+ 
++void GZBridge::applyGnssSpoofing(hrt_abstime timestamp, double &latitude, double &longitude,
++				 float &vel_north, float &vel_east)
++{
++	GnssSpoofer::Config config{};
++	config.enabled = (_spf_en.get() == 1);
++	config.mode = (_spf_mode.get() == 1) ? GnssSpoofer::Mode::Consistent : GnssSpoofer::Mode::Naive;
++	config.drift_rate_m_s = _spf_rate.get();
++	config.drift_direction_deg = _spf_dir.get();
++	config.ramp_time_s = _spf_ramp.get();
++	config.start_delay_s = _spf_delay.get();
++
++	const GnssSpoofer::Output spoof = _gnss_spoofer.update(timestamp, config);
++
++	if (spoof.active) {
++		// Shift the position in the local north/east plane around the same
++		// reference PX4 uses for ground truth, then convert back to lat/lon
++		float north = 0.f;
++		float east = 0.f;
++		_pos_ref.project(latitude, longitude, north, east);
++		_pos_ref.reproject(north + spoof.offset_n_m, east + spoof.offset_e_m, latitude, longitude);
++
++		// Zero for the naive attacker, coherent drift for the consistent one
++		vel_north += spoof.vel_offset_n_m_s;
++		vel_east += spoof.vel_offset_e_m_s;
++	}
++
++	gnss_spoof_status_s status{};
++	status.timestamp = timestamp;
++	status.enabled = spoof.enabled;
++	status.active = spoof.active;
++	status.mode = static_cast<uint8_t>(spoof.latched.mode);
++	status.drift_rate_m_s = spoof.latched.drift_rate_m_s;
++	status.drift_direction_deg = spoof.latched.drift_direction_deg;
++	status.ramp_time_s = spoof.latched.ramp_time_s;
++	status.time_since_start_s = spoof.time_since_start_s;
++	status.offset_n_m = spoof.offset_n_m;
++	status.offset_e_m = spoof.offset_e_m;
++	status.vel_offset_n_m_s = spoof.vel_offset_n_m_s;
++	status.vel_offset_e_m_s = spoof.vel_offset_e_m_s;
++	_gnss_spoof_status_pub.publish(status);
++}
++
+ void GZBridge::addGpsNoise(double &latitude, double &longitude, double &altitude,
+ 			   float &vel_north, float &vel_east, float &vel_down)
+ {
+@@ -696,6 +738,10 @@ void GZBridge::navSatCallback(const gz::msgs::NavSat &msg)
+ 	// Apply noise model (based on ublox F9P)
+ 	addGpsNoise(latitude, longitude, altitude, vel_north, vel_east, vel_down);
+ 
++	// Simulated spoofing attack: applied to the receiver output, after the
++	// ground truth above has been published
++	applyGnssSpoofing(timestamp, latitude, longitude, vel_north, vel_east);
++
+ 	// Device ID
+ 	device::Device::DeviceId id{};
+ 	id.devid_s.bus_type = device::Device::DeviceBusType::DeviceBusType_SIMULATION;
+diff --git a/src/modules/simulation/gz_bridge/GZBridge.hpp b/src/modules/simulation/gz_bridge/GZBridge.hpp
+index 93183ef1f7..c0ee1e4b6a 100644
+--- a/src/modules/simulation/gz_bridge/GZBridge.hpp
++++ b/src/modules/simulation/gz_bridge/GZBridge.hpp
+@@ -37,6 +37,7 @@
+ #include "GZMixingInterfaceServo.hpp"
+ #include "GZMixingInterfaceWheel.hpp"
+ #include "GZGimbal.hpp"
++#include "GnssSpoofer.hpp"
+ 
+ #include <px4_platform_common/atomic.h>
+ #include <px4_platform_common/defines.h>
+@@ -57,6 +58,7 @@
+ #include <uORB/SubscriptionInterval.hpp>
+ #include <uORB/topics/parameter_update.h>
+ #include <uORB/topics/differential_pressure.h>
++#include <uORB/topics/gnss_spoof_status.h>
+ #include <uORB/topics/sensor_gps.h>
+ #include <uORB/topics/sensor_optical_flow.h>
+ #include <uORB/topics/obstacle_distance.h>
+@@ -141,6 +143,11 @@ private:
+ 	void addGpsNoise(double &latitude, double &longitude, double &altitude,
+ 			 float &vel_north, float &vel_east, float &vel_down);
+ 
++	// Simulated GNSS spoofing attack (px4-gnss-spoofing-defense): applies the
++	// attacker's horizontal offsets and publishes the ground truth.
++	void applyGnssSpoofing(hrt_abstime timestamp, double &latitude, double &longitude,
++			       float &vel_north, float &vel_east);
++
+ 	uORB::SubscriptionInterval                    _parameter_update_sub{ORB_ID(parameter_update), 1_s};
+ 
+ 	// simulated sensors using the general-purpose driver wrappers
+@@ -157,6 +164,7 @@ private:
+ 	uORB::Publication<vehicle_global_position_s>  _gpos_ground_truth_pub{ORB_ID(vehicle_global_position_groundtruth)};
+ 	uORB::Publication<vehicle_local_position_s>   _lpos_ground_truth_pub{ORB_ID(vehicle_local_position_groundtruth)};
+ 	uORB::PublicationMulti<sensor_gps_s>          _sensor_gps_pub{ORB_ID(sensor_gps)};
++	uORB::Publication<gnss_spoof_status_s>        _gnss_spoof_status_pub{ORB_ID(gnss_spoof_status)};
+ 	uORB::PublicationMulti<vehicle_odometry_s>    _visual_odometry_pub{ORB_ID(vehicle_visual_odometry)};
+ 	uORB::PublicationMulti<sensor_optical_flow_s> _optical_flow_pub{ORB_ID(sensor_optical_flow)};
+ 
+@@ -197,7 +205,15 @@ private:
+ 	const float _vel_noise_density = 0.2f;      // Velocity noise process density
+ 	const float _vel_markov_time = 0.85f;       // Velocity Markov process coefficient
+ 
++	GnssSpoofer _gnss_spoofer{};
++
+ 	DEFINE_PARAMETERS(
++		(ParamInt<px4::params::SPF_EN>) _spf_en,
++		(ParamInt<px4::params::SPF_MODE>) _spf_mode,
++		(ParamFloat<px4::params::SPF_RATE>) _spf_rate,
++		(ParamFloat<px4::params::SPF_DIR>) _spf_dir,
++		(ParamFloat<px4::params::SPF_RAMP>) _spf_ramp,
++		(ParamFloat<px4::params::SPF_DELAY>) _spf_delay,
+ 		(ParamInt<px4::params::SIM_GPS_USED>) _sim_gps_used,
+ 		(ParamInt<px4::params::SIM_GZ_EN_LIDAR>) _sim_gz_en_lidar,
+ 		(ParamInt<px4::params::SIM_GZ_EN_FLOW>) _sim_gz_en_flow,
+diff --git a/src/modules/simulation/gz_bridge/GnssSpoofer.hpp b/src/modules/simulation/gz_bridge/GnssSpoofer.hpp
+new file mode 100644
+index 0000000000..dbbf991c9e
+--- /dev/null
++++ b/src/modules/simulation/gz_bridge/GnssSpoofer.hpp
+@@ -0,0 +1,122 @@
++/****************************************************************************
++ *
++ *   Copyright (c) 2026 Fabian Olsson. All rights reserved.
++ *   Part of px4-gnss-spoofing-defense, BSD-3-Clause.
++ *
++ ****************************************************************************/
++
++/**
++ * @file GnssSpoofer.hpp
++ *
++ * Simulated GNSS spoofing attack: computes the horizontal position and
++ * velocity offsets that an attacker adds to the receiver output.
++ * Plain C++ without PX4 dependencies, so the math can be tested on the host.
++ *
++ * Drift profile (both modes): the drift speed ramps linearly from 0 to the
++ * drift rate over the ramp time, then stays constant. The position offset is
++ * the integral of that speed:
++ *   t <  T:  speed = v * t / T,   distance = v * t^2 / (2T)
++ *   t >= T:  speed = v,           distance = v * T / 2 + v * (t - T)
++ * With T = 0 the speed steps to v immediately (distance = v * t).
++ *
++ * Naive mode adds only the position offset (reported velocity stays true).
++ * Consistent mode also adds the matching velocity offset, so position and
++ * velocity agree with each other.
++ */
++
++#pragma once
++
++#include <cmath>
++#include <cstdint>
++
++class GnssSpoofer
++{
++public:
++	enum class Mode : uint8_t { Naive = 0, Consistent = 1 };
++
++	struct Config {
++		bool enabled{false};
++		Mode mode{Mode::Naive};
++		float drift_rate_m_s{0.f};
++		float drift_direction_deg{0.f}; // clockwise from north
++		float ramp_time_s{0.f};
++		float start_delay_s{0.f};
++	};
++
++	struct Output {
++		bool enabled{false};             // attack armed (may still be in its start delay)
++		bool active{false};              // offset is being applied
++		Config latched{};                // config in use (latched when the attack was enabled)
++		float time_since_start_s{0.f};
++		float offset_n_m{0.f};
++		float offset_e_m{0.f};
++		float vel_offset_n_m_s{0.f};
++		float vel_offset_e_m_s{0.f};
++	};
++
++	/**
++	 * @param now_us  current (simulation) time in microseconds
++	 * @param config  current parameter values. They are latched when the
++	 *                attack is enabled; changes take effect on the next enable.
++	 */
++	Output update(uint64_t now_us, const Config &config)
++	{
++		Output out{};
++
++		if (!config.enabled) {
++			_was_enabled = false; // attack off: offsets return to zero immediately
++			return out;
++		}
++
++		if (!_was_enabled) {
++			_was_enabled = true;
++			_latched = config;
++			_enable_time_us = now_us;
++		}
++
++		out.enabled = true;
++		out.latched = _latched;
++
++		const double since_enable_s = static_cast<double>(now_us - _enable_time_us) * 1e-6;
++		const double t = since_enable_s - static_cast<double>(_latched.start_delay_s);
++
++		if (t < 0.0) {
++			return out; // still in the start delay
++		}
++
++		const double v = static_cast<double>(_latched.drift_rate_m_s);
++		const double ramp = static_cast<double>(_latched.ramp_time_s > 0.f ? _latched.ramp_time_s : 0.f);
++
++		double speed = v;
++		double distance = v * t;
++
++		if (t < ramp) {
++			speed = v * t / ramp;
++			distance = v * t * t / (2.0 * ramp);
++
++		} else if (ramp > 0.0) {
++			distance = v * ramp / 2.0 + v * (t - ramp);
++		}
++
++		const double dir_rad = static_cast<double>(_latched.drift_direction_deg) * M_PI / 180.0;
++		const double dir_n = std::cos(dir_rad);
++		const double dir_e = std::sin(dir_rad);
++
++		out.active = true;
++		out.time_since_start_s = static_cast<float>(t);
++		out.offset_n_m = static_cast<float>(distance * dir_n);
++		out.offset_e_m = static_cast<float>(distance * dir_e);
++
++		if (_latched.mode == Mode::Consistent) {
++			out.vel_offset_n_m_s = static_cast<float>(speed * dir_n);
++			out.vel_offset_e_m_s = static_cast<float>(speed * dir_e);
++		}
++
++		return out;
++	}
++
++private:
++	bool _was_enabled{false};
++	uint64_t _enable_time_us{0};
++	Config _latched{};
++};
+diff --git a/src/modules/simulation/gz_bridge/parameters.yaml b/src/modules/simulation/gz_bridge/parameters.yaml
+index cc8ccb6048..5551e6ff19 100644
+--- a/src/modules/simulation/gz_bridge/parameters.yaml
++++ b/src/modules/simulation/gz_bridge/parameters.yaml
+@@ -74,6 +74,74 @@ parameters:
+         1: Enabled
+       default: 1
+       reboot_required: true
++- group: Simulation GNSS spoofing
++  definitions:
++    SPF_EN:
++      description:
++        short: Enable simulated GNSS spoofing attack
++        long: Adds an attacker-controlled horizontal offset to the simulated GNSS
++          receiver output (after noise, before sensor_gps). Can be switched at
++          runtime. The other SPF_* parameters are latched when the attack is
++          enabled. Disabling removes the offset immediately. Ground truth is
++          published on gnss_spoof_status. SITL only (px4-gnss-spoofing-defense).
++      type: boolean
++      default: 0
++    SPF_MODE:
++      description:
++        short: GNSS spoofing attacker model
++        long: Naive drifts only the reported position; the reported velocity
++          stays true. Consistent drifts position and velocity coherently.
++      type: enum
++      values:
++        0: Naive
++        1: Consistent
++      default: 1
++    SPF_RATE:
++      description:
++        short: GNSS spoofing drift rate
++        long: Final speed at which the spoofed position moves away from the true
++          position.
++      type: float
++      default: 0.5
++      min: 0.0
++      max: 20.0
++      unit: m/s
++      decimal: 2
++      increment: 0.05
++    SPF_DIR:
++      description:
++        short: GNSS spoofing drift direction
++        long: Direction in which the spoofed position moves, clockwise from north.
++      type: float
++      default: 0.0
++      min: 0.0
++      max: 360.0
++      unit: deg
++      decimal: 1
++      increment: 1.0
++    SPF_RAMP:
++      description:
++        short: GNSS spoofing ramp-up time
++        long: Time for the drift speed to ramp linearly from 0 to SPF_RATE. 0 steps
++          to SPF_RATE immediately.
++      type: float
++      default: 30.0
++      min: 0.0
++      max: 600.0
++      unit: s
++      decimal: 1
++      increment: 1.0
++    SPF_DELAY:
++      description:
++        short: GNSS spoofing start delay
++        long: Time from enabling SPF_EN until the drift starts.
++      type: float
++      default: 0.0
++      min: 0.0
++      max: 3600.0
++      unit: s
++      decimal: 1
++      increment: 1.0
+ - group: UAVCAN
+   definitions:
+     SIM_GZ_EN:

@@ -20,4 +20,16 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
+"$REPO_ROOT/scripts/apply_patches.sh"
+
+# Install the extra logged topics (config/logger_topics.txt) into the SITL rootfs.
+# Done before every start, because a rebuild regenerates the rootfs etc/ folder.
+# If the build dir doesn't exist yet, build first so the rootfs exists.
+ROOTFS_ETC="$PX4_DIR/build/px4_sitl_default/etc"
+if [ ! -d "$ROOTFS_ETC" ]; then
+	make -C "$PX4_DIR" px4_sitl "${PX4_MAKE_ARGS[@]}"
+fi
+mkdir -p "$ROOTFS_ETC/logging"
+cp "$REPO_ROOT/config/logger_topics.txt" "$ROOTFS_ETC/logging/logger_topics.txt"
+
 exec make -C "$PX4_DIR" px4_sitl "$MODEL" "${PX4_MAKE_ARGS[@]}"

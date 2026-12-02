@@ -23,3 +23,24 @@ Each entry: what was decided, why, and the alternatives considered. Newest last.
 - **What:** the repo is licensed BSD-3-Clause.
 - **Why:** the same license as PX4, so patches and modules derived from PX4 code carry no license mismatch and could go upstream. Permissive, so readers can reuse the code.
 - **Alternatives:** MIT, Apache-2.0 (both permissive, but differ from PX4's license).
+
+## Session 1: Spoofer
+
+### D5. Inject the spoofing offset in `gz_bridge`, after noise, before `sensor_gps`
+- **What:** a patch (`patches/0001-gz_bridge-simulated-gnss-spoofing.patch`) adds the attacker's offset in `GZBridge::navSatCallback()`, right after `addGpsNoise()` and before `sensor_gps` is filled in and published.
+- **Why:** this is where a real receiver's output enters PX4, so sensors, EKF2, logger and QGC all see the attack as on a real drone. The ground truth (`vehicle_global_position_groundtruth`) is published *before* this point, so it stays true. The change is a few lines plus one new file.
+- **Alternatives:** (a) a separate PX4 module that rewrites `sensor_gps`: no PX4 patch, but the real GPS would still be published, so EKF2 would see two receivers and select or blend them, which is not an attack. (b) Gazebo side (plugin or moved NavSat sensor): `gz_bridge` derives ground truth from the same NavSat message, so ground truth would be spoofed too. (c) later in PX4 (sensors module): after receiver selection and GPS quality checks, which is not where a real attack enters.
+
+### D6. Attack model details
+- **Horizontal only.** Altitude is not spoofed, which keeps the barometer cross-check meaningful; listed as a limitation (an attacker can also spoof altitude).
+- **Linear ramp, position = integral of velocity.** Both attacker models use the same position profile; only the consistent one also reports the matching velocity offset. Ramp 0 reproduces a velocity step at onset for comparison.
+- **Offsets applied with PX4's `MapProjection`** around the same reference as the ground truth: correct at any latitude. (The existing noise code adds its east offset without the cos(latitude) correction; harmless at noise scale, not copied.)
+- **Parameters latched when the attack is enabled; disabling removes the offset immediately.** Makes each attack deterministic even if parameters are changed mid-flight; "off" behaves like a transmitter switching off.
+- **Simulation time** (`hrt_absolute_time()`, lockstep), so the attack stays correct when SITL runs faster than real time.
+- **Math in a PX4-independent class** (`GnssSpoofer.hpp`) with host unit tests (`tests/test_gnss_spoofer.cpp`).
+
+### D7. Ground truth as an out-of-tree uORB message
+- **What:** `gnss_spoof_status` is defined in this repo's `msg/` and published by the patched `gz_bridge` with every GPS sample (30 Hz), active or not. Logged via `config/logger_topics.txt`.
+- **Why:** keeps the PX4 patch smaller, and exercises the out-of-tree message mechanism that the Session 4 detector needs anyway.
+- **Trade-off:** the patched PX4 only builds with `EXTERNAL_MODULES_LOCATION` set to this repo, which all repo scripts do.
+- **Rule:** the onboard detector must never read this topic; it exists only for evaluation.
