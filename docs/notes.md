@@ -140,3 +140,31 @@ PX4 parameter names are limited to **16 characters**; the parameter parser rejec
 - Hover only. Moving flight (Session 2) may change the innovation behaviour.
 - One flight per case and one drift direction (north); direction shouldn't matter in hover, but Session 2's dataset covers several.
 - Simulated GPS noise is ~2 cm (§2), so EKF2's noise floor is unrealistically low. Test ratios scale with innovation²/innovation variance, and the innovation variance is set by EKF2's assumed GNSS noise (`EKF2_GPS_P_NOISE` = 0.5 m), not by the actual simulation noise, so the attack-induced bias levels above should carry over; the *noise around them* will be larger on real hardware, which makes small biases harder to separate.
+
+## 10. Where a consistent attack does (not) show up: guidance for Session 3
+
+*Observation from the Session 2 pilot flights (pipeline-check data, flown at 4×; not used for results). To be confirmed on the full dataset in Session 3.* **[SITL]**
+
+- **Sign convention:** PX4's innovations are *prediction − measurement*. A GNSS position drifting along a direction gives a **negative** innovation in that direction. Any detector feature must account for this.
+- **Naive attacker:** clearly visible in the GNSS position innovation. Along the drift direction, normalised by EKF2's own predicted innovation std, the mean is about +2.4σ at 1 m/s and +0.23σ at 0.1 m/s. A simple CUSUM (slack 0.5, threshold 50) fires ~3 s after onset at 1 m/s, but not at 0.1 m/s (the mean stays below the slack).
+- **Consistent attacker (with or without ramp, 0.1 or 1 m/s): no trace in the GNSS position innovation.** The normalised mean stays within ±0.03σ while the true position error grows to 20–240 m. EKF2 follows the attacker completely. **The Session 3 detector therefore cannot rely on GNSS position innovations for this attacker.** Candidate places to look:
+  - EKF2's **accelerometer bias estimate** (`estimator_states[13..15]` in v1.18), where EKF2 may "explain away" the inconsistency
+  - **IMU vs GNSS** consistency over longer windows (integrated acceleration vs GNSS velocity change)
+  - **barometer vs GNSS altitude**, only useful against attacks that also spoof altitude (ours are horizontal only)
+  - EKF2's **wind estimate**: **off by default** (`EKF2_DRAG_CTRL = 0`, wind states always 0), so it would need drag fusion enabled
+- Practical: normalise features by EKF2's predicted innovation variance rather than a short baseline window. Realistic GNSS error drifts slowly (120 s correlation in our noise model), and a 60 s baseline made a CUSUM fire on noise alone within ~2 s.
+
+### Evaluation rules for Session 3 onward (decided after the pilot)
+
+1. **Normalise against EKF2's predicted spread, never against a short window before the attack.** For a Gauss-Markov error with τ = 120 s and σ = 1.5 m, the expected spread seen within a window is ≈ 0.86σ ≈ 1.3 m over 15 min but only ≈ 0.4σ ≈ 0.6 m over 60 s, matching the pilot (0.9–1.3 m on healthy flights, 0.4–0.8 m before attacks). A 60 s baseline underestimates the true spread by ~2.5× and produces false alarms.
+2. **Slow spoofing is physically indistinguishable from real GNSS error at first.** A 0.1 m/s drift can't be separated from a slowly wandering metre-level GNSS error until it has moved a few metres, i.e. roughly 20–30 s, however good the method. Detection time of slow attacks therefore has a floor set by the GNSS noise, and the **false-alarm rate on healthy flights is the key metric of the whole project**: any detector can be made fast by making it trigger-happy. The README must say this plainly.
+3. **Same evaluation window for both groups: mission start → land command.** Detection on attack flights is measured from the logged attack onset to the land command; false alarms on healthy flights are counted only in the same mission phase, and the false-alarm exposure (flight hours) is the time in that window, not arm-to-disarm. Takeoff, landing, ground effect and disarm cause different motion that could trigger alarms; including them in one group but not the other would bias the false-alarm rate. (`analysis/dataset_summary.py` reports the evaluation-window hours.) The pre-attack part of attack flights (mission start → onset) is also healthy data in the same window and may be added to the false-alarm exposure, counted the same way.
+
+### Hypothesis for Session 3: a detectability limit for the consistent attacker
+
+*From the speed-factor attack test (`docs/speed_factor_attack_test.md`), exploratory; to be tested on the full dataset.*
+
+- EKF2's **accelerometer bias estimate does not carry a clear attack signature**: a consistent attack with 1.0 m/s (fake acceleration 0.0167 m/s² during the ramp) and one with 0.1 m/s (0.0017 m/s²) give the same bias levels.
+- The bias estimate varies by **~0.005 m/s² between healthy flights**. The slow attacker's acceleration (0.0017 m/s²) is ~3× *below* that variation, the fast one's (0.0167 m/s²) ~3× *above*.
+- **Hypothesis:** a slow, ramped consistent attack is **fundamentally undetectable with IMU + GNSS alone**: the inconsistency it creates is smaller than the IMU's own bias uncertainty. Faster consistent attacks may be detectable.
+- **Session 3 goal for this attacker:** don't try to "solve" the slow case with IMU; **measure where the limit lies** (attacker acceleration, or drift rate × ramp, at which detection becomes possible at the target false-alarm rate). If confirmed, it's a strong result: a quantified limit of what onboard IMU + GNSS can detect, and the motivation for Phase 2 (a healthy neighbour provides a reference that doesn't depend on the own IMU's bias).
