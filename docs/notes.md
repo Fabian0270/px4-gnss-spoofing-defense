@@ -121,6 +121,8 @@ PX4 parameter names are limited to **16 characters**; the parameter parser rejec
 
 **Setup:** `gz_x500` hovering at 10 m in Hold mode, default EKF2 parameters, attack toward north for 90 s. One flight per case, made with `scripts/spoof_hover_test.sh`; table and plot from `analysis/session1_ekf2_response.py` (`results/session1_ekf2_response.md`, `results/session1_ekf2_response.png`). **[SITL]**
 
+![EKF2 response to simulated GNSS spoofing: true position error and GNSS position test ratio over time, per attacker model and drift rate](../results/session1_ekf2_response.png)
+
 | Attacker | Drift rate | GNSS pos / vel samples rejected | Max GNSS pos test ratio | Max GNSS vel test ratio | True position error after 90 s |
 |---|---|---|---|---|---|
 | Naive | 0.1 / 0.5 / 2.0 m/s | 0% / 0% in all | 0.004 / 0.065 / **0.966** | 0.002 / 0.011 / 0.13 | 8.8 / 43.8 / 175 m |
