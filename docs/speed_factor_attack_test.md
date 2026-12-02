@@ -109,3 +109,68 @@ comparison goes into the README. Otherwise the full dataset is generated at 1×.
 ## Result
 
 *(appended after the test; nothing above this line is changed)*
+
+**Timeline (server-side):** this document was pushed to GitHub in commit `2db88fe` at
+2026-12-02 03:02:36 (+01:00), per GitHub's activity log for the branch. The first test flight's data
+folder was created at 03:46:10. All 12 test flights completed (none failed); full tables in
+`results/speed_factor_attack_test.md` (`analysis/speed_factor_attack_test.py`).
+
+### Pre-registered result: PASS
+
+| Scenario | C1 attack timing | C2 detection time | C3 true error at attack end |
+|---|---|---|---|
+| A naive 0.3 m/s | PASS (onset +0.04–0.06 s, ramp within 0.001 cm) | PASS: 14.4–15.5 s at both speeds; means differ by 0.01 s (tolerance 1.50 s) | PASS: 71.04–71.07 m |
+| B consistent 1.0 m/s | PASS | PASS, trivially: not detected in any run | PASS: 207.3–207.5 m |
+| C consistent 0.1 m/s | PASS | PASS, trivially: not detected in any run | PASS: 18.8–19.0 m |
+
+By the pre-registered rule, the full dataset would be generated at 4×.
+
+### Decision: deviate from the rule, in the conservative direction: full dataset at 1×
+
+The criterion covered the attack's timing and effect, not the IMU-related EKF2 signals that the
+Session 3 detector is likely to need for the consistent attacker. Those were only *reported*. They
+show the following. This is an **exploratory, post-hoc** observation, not part of the pre-registered
+test.
+
+- In all three scenarios, the curves differ 2–3× more between 1× and 4× than between two runs at the
+  same speed (accel bias along the drift: 0.0072–0.0076 vs 0.0034–0.0041 m/s² RMS for B and C).
+- EKF2's accelerometer bias estimate along the drift, mean over 60–240 s after onset:
+
+  | | 1× (a) | 1× (b) | 4× (a) | 4× (b) |
+  |---|---|---|---|---|
+  | B | −0.0093 | −0.0034 | −0.0138 | −0.0136 |
+  | C | −0.0089 | −0.0028 | −0.0127 | −0.0142 |
+
+  Both 4× runs lie ~0.005 m/s² below both 1× runs, about the same size as the variation of this
+  signal between healthy flights (per-flight means −0.0007 … −0.0061 m/s² on the pilot's
+  realistic-noise flights).
+
+**Caveats on this observation:**
+1. **It is effectively one observation, not two.** B and C use the same wind and noise seed, and the
+   accel-bias estimate barely depends on the attack (see below), so B and C largely measure the same
+   flight twice. "Same direction in both scenarios" is not independent confirmation. With 2 runs per
+   speed, a systematic shift can't be established.
+2. **1× is not the ground truth either.** The two 1× runs differ by ~0.006 m/s² from each other, while
+   the two 4× runs agree almost exactly: real time adds timing jitter. That is arguably more realistic,
+   but it is not a reference that 4× is "wrong" against. The correct statement is: **4× possibly has a
+   systematic shift in the accel-bias estimate of the same size as its natural flight-to-flight
+   variation, and 1× is chosen to rule that out.**
+
+**Why deviate:** the extra cost is ~14 h of unattended machine time (full dataset ~20 h at 1× instead
+of ~6 h at 4×), while a speed-related shift in exactly the signal family the detector may depend on
+would undermine every result built on the dataset. Deviating from a pre-registered rule in the
+conservative direction, openly and with the reason stated, doesn't make any result look better; it
+only costs time.
+
+**Plan for Session 3:** iterate on the detector with 4× data where convenient, but do the final
+evaluation on the 1× full dataset, and **repeat a 1×-vs-4× comparison on the signal the detector
+actually uses** once that signal is known.
+
+### Side finding (more important than the speed question)
+
+The accel-bias estimate shows **no clear attack signature**: B (attacker's fake acceleration
+0.0167 m/s² during the ramp) and C (0.0017 m/s²) give the same bias levels. In C, the attacker's
+acceleration is ~3× *smaller* than the flight-to-flight variation of the bias estimate (~0.005 m/s²);
+in B it is ~3× larger. This suggests that a slow consistent attack may be **fundamentally undetectable
+with IMU + GNSS alone**, however good the detector, while faster consistent attacks may be detectable.
+To be tested on the full dataset in Session 3 (see `docs/notes.md` §10).
