@@ -1,0 +1,10 @@
+# Extra topics for PX4's logger, on top of the SITL default profiles.
+# scripts/run_sitl.sh copies this file to the SITL rootfs (etc/logging/) at every start.
+# Format: <topic_name> [<interval_ms> [<instance>]]   interval 0 = every update
+# (Lines are limited to 79 characters by the logger.)
+
+# Ground truth of the simulated spoofing attack (30 Hz, every GPS sample)
+gnss_spoof_status 0
+
+# Raw simulated receiver output, every sample (default is only 1 Hz)
+sensor_gps 0
