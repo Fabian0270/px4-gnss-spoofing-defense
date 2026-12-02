@@ -1,0 +1,11 @@
+{
+  "batch": "speedtest",
+  "description": "Same healthy flight for comparing simulation speed factors (run with --speed-factor 1, 4, 8 and different --out).",
+  "noise_profiles": {
+    "realistic": {"pos_std_m": 1.5, "pos_tau_s": 120, "vel_std_m_s": 0.05, "vel_tau_s": 0.5}
+  },
+  "defaults": {"flight_duration_s": 240, "altitude_m": 20, "speed_m_s": 5},
+  "scenarios": [
+    {"name": "speedtest_healthy", "gps_noise": "realistic", "seed": 11, "wind": {"speed_m_s": 5, "direction_deg": 60}}
+  ]
+}
