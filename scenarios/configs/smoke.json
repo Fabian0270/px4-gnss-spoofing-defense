@@ -1,0 +1,20 @@
+{
+  "batch": "smoke",
+  "description": "Quick end-to-end check of the runner and batch script: one healthy and one attack flight.",
+  "noise_profiles": {
+    "realistic": {"pos_std_m": 1.5, "pos_tau_s": 120, "vel_std_m_s": 0.05, "vel_tau_s": 0.5}
+  },
+  "defaults": {
+    "flight_duration_s": 60,
+    "altitude_m": 20,
+    "speed_m_s": 5,
+    "gps_noise": "sim",
+    "seed": 1,
+    "wind": {"speed_m_s": 0, "direction_deg": 0}
+  },
+  "scenarios": [
+    {"name": "smoke_healthy_wind5_realistic", "gps_noise": "realistic", "seed": 7,
+     "wind": {"speed_m_s": 5, "direction_deg": 90}},
+    {"name": "smoke_attack_consistent_1p0", "attack": {"mode": "consistent", "rate_m_s": 1.0, "direction_deg": 45, "ramp_s": 10, "trigger_s": 20}}
+  ]
+}

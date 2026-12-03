@@ -44,3 +44,32 @@ Each entry: what was decided, why, and the alternatives considered. Newest last.
 - **Why:** keeps the PX4 patch smaller, and exercises the out-of-tree message mechanism that the Session 4 detector needs anyway.
 - **Trade-off:** the patched PX4 only builds with `EXTERNAL_MODULES_LOCATION` set to this repo, which all repo scripts do.
 - **Rule:** the onboard detector must never read this topic; it exists only for evaluation.
+
+## Session 2: Scenario runner and dataset
+
+### D8. Configurable, realistic GPS noise (patch 0002)
+- **What:** `patches/0002-gz_bridge-configurable-gps-noise.patch` adds an optional first-order Gauss-Markov noise model with its own seeded generator (`SIM_GZ_GPS_PSTD/PTAU/VSTD/VTAU/SEED`). With PSTD = VSTD = 0 (default) PX4's original model runs unchanged. The dataset uses two profiles: **sim** (PX4's built-in ~2 cm) and **realistic** (1.5 m position std per axis, 120 s correlation time; 0.05 m/s velocity std, 0.5 s).
+- **Why:** PX4's built-in noise is RTK level and identical in every run. A detector tuned on it gets thresholds far too tight, and its false-alarm rate says nothing about real hardware. Slowly drifting metre-level error is also the natural "look-alike" of slow spoofing, which the clean model hides.
+- **Caveat:** the realistic profile is an order-of-magnitude assumption for a standalone single-frequency receiver, not calibrated against a specific receiver. Real GNSS errors also have multipath, satellite-geometry changes and jumps that a Gauss-Markov model doesn't capture.
+- **Alternatives:** scale PX4's existing constants (keeps its very short ~0.5 s correlation, which is unrealistic); keep the 2 cm model (simpler, but optimistic results).
+
+### D9. Wind via generated Gazebo worlds, Gazebo started by the batch script
+- **What:** `config/gz_world_template.sdf` (derived from PX4's `windy.sdf`) gets the scenario's wind vector; `scripts/run_batch.sh` starts `gz sim` with it and PX4 attaches to the running world.
+- **Why:** PX4's worlds have fixed wind (0 or 5.4 m/s) and live in a nested submodule; PX4 attaches to an already running Gazebo world without any change. Verified: 5 m/s wind gives ~3.5° steady tilt in hover, calm gives 0°.
+- **Note:** PX4 doesn't load Gazebo's `WindEffects` system; the wind reaches the x500 through the motor model, which reads the world's `<wind>` velocity.
+
+### D10. Scenario runner design
+- **MAVSDK C++, JSON batch files** (nlohmann-json is installed; yaml-cpp isn't). Each scenario = batch defaults + its own fields; `scenarios/make_dataset_configs.py` generates the dataset batches deterministically.
+- **Simulation-time clock from PX4's IMU timestamps**, so trigger times and durations stay correct at any speed factor.
+- **The runner is the ground station** (MAVSDK `GroundStation` heartbeats satisfy PX4's GCS arming check). It waits for `is_armable` and retries arming / mission start briefly, because PX4's checks settle a few seconds after boot and an uploaded mission is validated asynchronously.
+- **Rectangle mission** (150 × 80 m, 20 m altitude, 5 m/s, repeated laps): turns, accelerations and braking are when sensors naturally disagree most, so healthy data must include them. Landing is commanded in place after the flight duration.
+
+### D11. Fresh SITL per scenario; pilot at 4×, full dataset at 1× real time, one flight per attack configuration
+- **Full dataset at 1× (real time), pilot at 4×.** The pilot only checks the pipeline (every flight works, data complete, noise/wind/attack as intended), which doesn't depend on the speed. **Pilot data is never used for results.** For the full dataset, a pre-registered 1×-vs-4× attack test (`docs/speed_factor_attack_test.md`) passed all its criteria, which by its rule meant 4×. An exploratory look at a signal the criterion didn't cover (EKF2's accelerometer bias estimate) showed a possible shift at 4× of the size of its natural flight-to-flight variation (one effective observation; can't be established as systematic). 1× is chosen to rule that out: a deliberate, documented deviation from the rule in the conservative direction, costing ~14 h of machine time. 1× is not treated as ground truth (it has more timing jitter); Session 3 may iterate on 4× data but evaluates on the 1× dataset, and re-checks 1× vs 4× on the signal the detector actually uses.
+- **One flight per attack configuration** (90 attack flights), each with its own random wind and noise seed. The three drift directions act as near-equivalent replicates, so every point of the main "detection time vs drift rate" curve rests on **3 flights**: enough to show the trend and a rough spread, not a precise one. Results must be reported with that in mind.
+- **Alternative considered:** 3 repeats per configuration (270 attack flights, 9 per curve point, ~35 h instead of ~20 h at 1×). Rejected to keep the project's scope proportionate to a portfolio project. If Session 3 shows the spread is too large to read, repeats can be added later as a separate, additional batch (`scenarios/make_dataset_configs.py` has a `repeats` argument); the existing flights stay valid.
+- **Cost:** 17.5 h of mission flight, ~20 h wall-clock at 1×.
+
+How the batch runs and why the speed factor was considered at all:
+- **Fresh state:** `parameters.bson` and `dataman` are deleted before every scenario; scenario parameters come in via `PX4_PARAM_*` environment variables (supported by v1.18's `rcS`). No state leaks between runs.
+- **Speed factor check** (`results/speed_factor_check.md`): at a requested 4×, this PC reaches ~3.3× real time (8× gives no further gain). Compared with 1×, sensor and EKF2 fusion rates are identical, EKF2 innovation statistics agree within a few percent, and there are no logger dropouts or EKF2 faults. The flight path is the same shape but ~0.5 s out of phase (0.6 m RMS after alignment, vs 1.5 m realistic GPS noise); two 4× runs agree within 0.13 m.

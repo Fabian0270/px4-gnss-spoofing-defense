@@ -1,0 +1,304 @@
+{
+  "batch": "dataset_pilot",
+  "description": "Session 2 pilot (pipeline check only, generated at 4x; never used for results): 2 drift rates x 1 direction x 3 attacker variants x 2 noise profiles, plus 8 x 15 min healthy flights.",
+  "noise_profiles": {
+    "realistic": {
+      "pos_std_m": 1.5,
+      "pos_tau_s": 120,
+      "vel_std_m_s": 0.05,
+      "vel_tau_s": 0.5
+    }
+  },
+  "defaults": {
+    "altitude_m": 20,
+    "speed_m_s": 5,
+    "rect_north_m": 150,
+    "rect_east_m": 80
+  },
+  "scenarios": [
+    {
+      "name": "atk_naive_0p1_d0_sim",
+      "flight_duration_s": 300,
+      "gps_noise": "sim",
+      "seed": 1890943014,
+      "wind": {
+        "speed_m_s": 1.0,
+        "direction_deg": 322
+      },
+      "attack": {
+        "mode": "naive",
+        "rate_m_s": 0.1,
+        "direction_deg": 0,
+        "ramp_s": 0,
+        "trigger_s": 60
+      }
+    },
+    {
+      "name": "atk_naive_0p1_d0_realistic",
+      "flight_duration_s": 300,
+      "gps_noise": "realistic",
+      "seed": 666337475,
+      "wind": {
+        "speed_m_s": 2.2,
+        "direction_deg": 31
+      },
+      "attack": {
+        "mode": "naive",
+        "rate_m_s": 0.1,
+        "direction_deg": 0,
+        "ramp_s": 0,
+        "trigger_s": 60
+      }
+    },
+    {
+      "name": "atk_naive_1_d0_sim",
+      "flight_duration_s": 300,
+      "gps_noise": "sim",
+      "seed": 1924456640,
+      "wind": {
+        "speed_m_s": 2.9,
+        "direction_deg": 306
+      },
+      "attack": {
+        "mode": "naive",
+        "rate_m_s": 1.0,
+        "direction_deg": 0,
+        "ramp_s": 0,
+        "trigger_s": 60
+      }
+    },
+    {
+      "name": "atk_naive_1_d0_realistic",
+      "flight_duration_s": 300,
+      "gps_noise": "realistic",
+      "seed": 1360321450,
+      "wind": {
+        "speed_m_s": 4.3,
+        "direction_deg": 327
+      },
+      "attack": {
+        "mode": "naive",
+        "rate_m_s": 1.0,
+        "direction_deg": 0,
+        "ramp_s": 0,
+        "trigger_s": 60
+      }
+    },
+    {
+      "name": "atk_consistent_0p1_d0_sim",
+      "flight_duration_s": 300,
+      "gps_noise": "sim",
+      "seed": 1481688110,
+      "wind": {
+        "speed_m_s": 5.9,
+        "direction_deg": 54
+      },
+      "attack": {
+        "mode": "consistent",
+        "rate_m_s": 0.1,
+        "direction_deg": 0,
+        "ramp_s": 0,
+        "trigger_s": 60
+      }
+    },
+    {
+      "name": "atk_consistent_0p1_d0_realistic",
+      "flight_duration_s": 300,
+      "gps_noise": "realistic",
+      "seed": 908373805,
+      "wind": {
+        "speed_m_s": 2.5,
+        "direction_deg": 201
+      },
+      "attack": {
+        "mode": "consistent",
+        "rate_m_s": 0.1,
+        "direction_deg": 0,
+        "ramp_s": 0,
+        "trigger_s": 60
+      }
+    },
+    {
+      "name": "atk_consistent_1_d0_sim",
+      "flight_duration_s": 300,
+      "gps_noise": "sim",
+      "seed": 1207181776,
+      "wind": {
+        "speed_m_s": 3.5,
+        "direction_deg": 47
+      },
+      "attack": {
+        "mode": "consistent",
+        "rate_m_s": 1.0,
+        "direction_deg": 0,
+        "ramp_s": 0,
+        "trigger_s": 60
+      }
+    },
+    {
+      "name": "atk_consistent_1_d0_realistic",
+      "flight_duration_s": 300,
+      "gps_noise": "realistic",
+      "seed": 845881145,
+      "wind": {
+        "speed_m_s": 0.3,
+        "direction_deg": 275
+      },
+      "attack": {
+        "mode": "consistent",
+        "rate_m_s": 1.0,
+        "direction_deg": 0,
+        "ramp_s": 0,
+        "trigger_s": 60
+      }
+    },
+    {
+      "name": "atk_consistentramp60_0p1_d0_sim",
+      "flight_duration_s": 300,
+      "gps_noise": "sim",
+      "seed": 991175151,
+      "wind": {
+        "speed_m_s": 0.3,
+        "direction_deg": 162
+      },
+      "attack": {
+        "mode": "consistent",
+        "rate_m_s": 0.1,
+        "direction_deg": 0,
+        "ramp_s": 60,
+        "trigger_s": 60
+      }
+    },
+    {
+      "name": "atk_consistentramp60_0p1_d0_realistic",
+      "flight_duration_s": 300,
+      "gps_noise": "realistic",
+      "seed": 1969180486,
+      "wind": {
+        "speed_m_s": 7.0,
+        "direction_deg": 158
+      },
+      "attack": {
+        "mode": "consistent",
+        "rate_m_s": 0.1,
+        "direction_deg": 0,
+        "ramp_s": 60,
+        "trigger_s": 60
+      }
+    },
+    {
+      "name": "atk_consistentramp60_1_d0_sim",
+      "flight_duration_s": 300,
+      "gps_noise": "sim",
+      "seed": 639900948,
+      "wind": {
+        "speed_m_s": 2.4,
+        "direction_deg": 208
+      },
+      "attack": {
+        "mode": "consistent",
+        "rate_m_s": 1.0,
+        "direction_deg": 0,
+        "ramp_s": 60,
+        "trigger_s": 60
+      }
+    },
+    {
+      "name": "atk_consistentramp60_1_d0_realistic",
+      "flight_duration_s": 300,
+      "gps_noise": "realistic",
+      "seed": 591912339,
+      "wind": {
+        "speed_m_s": 6.9,
+        "direction_deg": 329
+      },
+      "attack": {
+        "mode": "consistent",
+        "rate_m_s": 1.0,
+        "direction_deg": 0,
+        "ramp_s": 60,
+        "trigger_s": 60
+      }
+    },
+    {
+      "name": "healthy_00_sim_w3p3",
+      "flight_duration_s": 900,
+      "gps_noise": "sim",
+      "seed": 923617699,
+      "wind": {
+        "speed_m_s": 3.3,
+        "direction_deg": 43
+      }
+    },
+    {
+      "name": "healthy_01_realistic_w1p5",
+      "flight_duration_s": 900,
+      "gps_noise": "realistic",
+      "seed": 1624538050,
+      "wind": {
+        "speed_m_s": 1.5,
+        "direction_deg": 270
+      }
+    },
+    {
+      "name": "healthy_02_sim_w0p7",
+      "flight_duration_s": 900,
+      "gps_noise": "sim",
+      "seed": 345797147,
+      "wind": {
+        "speed_m_s": 0.7,
+        "direction_deg": 117
+      }
+    },
+    {
+      "name": "healthy_03_realistic_w2p3",
+      "flight_duration_s": 900,
+      "gps_noise": "realistic",
+      "seed": 1282740917,
+      "wind": {
+        "speed_m_s": 2.3,
+        "direction_deg": 102
+      }
+    },
+    {
+      "name": "healthy_04_sim_w3p7",
+      "flight_duration_s": 900,
+      "gps_noise": "sim",
+      "seed": 162506919,
+      "wind": {
+        "speed_m_s": 3.7,
+        "direction_deg": 322
+      }
+    },
+    {
+      "name": "healthy_05_realistic_w4p5",
+      "flight_duration_s": 900,
+      "gps_noise": "realistic",
+      "seed": 1046497466,
+      "wind": {
+        "speed_m_s": 4.5,
+        "direction_deg": 355
+      }
+    },
+    {
+      "name": "healthy_06_sim_w3p3",
+      "flight_duration_s": 900,
+      "gps_noise": "sim",
+      "seed": 7432927,
+      "wind": {
+        "speed_m_s": 3.3,
+        "direction_deg": 30
+      }
+    },
+    {
+      "name": "healthy_07_realistic_w1p8",
+      "flight_duration_s": 900,
+      "gps_noise": "realistic",
+      "seed": 1739495128,
+      "wind": {
+        "speed_m_s": 1.8,
+        "direction_deg": 142
+      }
+    }
+  ]
+}
