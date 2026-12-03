@@ -216,9 +216,30 @@ void fly(const Scenario &sc, const std::string &url, Events &ev)
 	// Land where the vehicle thinks it is
 	check(action.land(), Action::Result::Success, "land");
 	ev.mark("land_command", clock.now_s());
-	clock.wait_for([&] { return !telemetry.in_air(); }, 180.0, "landing");
-	ev.mark("landed", clock.now_s());
-	clock.wait_for([&] { return !telemetry.armed(); }, 30.0, "auto-disarm");
+
+	try {
+		clock.wait_for([&] { return !telemetry.in_air(); }, 180.0, "landing");
+		ev.mark("landed", clock.now_s());
+		ev.j["landing_detected"] = true;
+
+	} catch (const Failure &) {
+		// A consistent attacker faster than LNDMC_XY_VEL_MAX keeps EKF2's horizontal velocity above
+		// the land detector's limit while the vehicle stands still on the ground, so PX4 never
+		// declares "landed" and never disarms. Altitude isn't spoofed (horizontal attack only), so
+		// the relative altitude still tells whether the vehicle is down: then stop the motors.
+		const auto pos = telemetry.position();
+
+		if (!(std::abs(pos.relative_altitude_m) < 1.0f)) {
+			throw Failure("landing not detected and vehicle not on the ground (relative altitude "
+				      + std::to_string(pos.relative_altitude_m) + " m)");
+		}
+
+		ev.j["landing_detected"] = false;
+		ev.mark("forced_disarm", clock.now_s());
+		check(action.kill(), Action::Result::Success, "kill (forced disarm on the ground)");
+	}
+
+	clock.wait_for([&] { return !telemetry.armed(); }, 30.0, "disarm");
 	ev.mark("disarmed", clock.now_s());
 }
 
@@ -268,7 +289,7 @@ int main(int argc, char **argv)
 
 		try {
 			fly(sc, url, ev);
-			ev.j["status"] = "ok";
+			ev.j["status"] = ev.j.value("landing_detected", true) ? "ok" : "ok_landing_not_detected";
 
 		} catch (const std::exception &e) {
 			ev.j["status"] = "failed";
