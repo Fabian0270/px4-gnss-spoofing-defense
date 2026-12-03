@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from pyulog import ULog
 
-TOPICS = ["sensor_combined", "vehicle_attitude", "sensor_gps", "gnss_spoof_status"]
+TOPICS = ["sensor_combined", "vehicle_attitude", "sensor_gps", "gnss_spoof_status", "vehicle_attitude_groundtruth"]
 
 
 @dataclass
@@ -27,6 +27,12 @@ class Flight:
     imu_acc_ne: np.ndarray = field(repr=False)   # specific force rotated to North/East (m/s^2), shape (n, 2)
     gps_t: np.ndarray = field(repr=False)        # GNSS receiver sample times (s)
     gps_vel_ne: np.ndarray = field(repr=False)   # GNSS velocity North/East (m/s), as PX4 receives it (incl. attack)
+    imu_f_body: np.ndarray = field(repr=False)   # raw specific force, body FRD (m/s^2), shape (n, 3)
+    imu_gyro: np.ndarray = field(repr=False)     # raw angular rate, body FRD (rad/s), shape (n, 3)
+    att_ekf_t: np.ndarray = field(repr=False)    # EKF2 attitude times (s)
+    att_ekf_q: np.ndarray = field(repr=False)    # EKF2 attitude quaternions [w, x, y, z] body -> NED
+    att_true_t: np.ndarray = field(repr=False)   # simulator true attitude times (s): reference only, never a feature
+    att_true_q: np.ndarray = field(repr=False)   # simulator true attitude quaternions
 
     @property
     def window(self) -> tuple[float, float]:
@@ -73,9 +79,15 @@ def load_flight(folder: Path, name: str) -> Flight:
     active = sp["active"].astype(bool)
     onset = float(sp["timestamp"][active][0] / 1e6) if active.any() else None
 
+    att_true = _topic(u, "vehicle_attitude_groundtruth")
     return Flight(
         name=name, scenario=scenario, events=result["events_sim_s"], attack=scenario.get("attack"),
         onset_s=onset, imu_t=imu_t, imu_acc_ne=acc_ne,
         gps_t=gps["timestamp"] / 1e6,
         gps_vel_ne=np.column_stack([gps["vel_n_m_s"], gps["vel_e_m_s"]]),
+        imu_f_body=f_body,
+        imu_gyro=np.column_stack([imu[f"gyro_rad[{i}]"] for i in range(3)]),
+        att_ekf_t=att["timestamp"] / 1e6, att_ekf_q=q,
+        att_true_t=att_true["timestamp"] / 1e6,
+        att_true_q=np.column_stack([att_true[f"q[{i}]"] for i in range(4)]),
     )

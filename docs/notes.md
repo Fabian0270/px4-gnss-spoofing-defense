@@ -202,3 +202,20 @@ Findings:
 5. **The naive attacker is unaffected:** it shows directly in the GNSS position innovation (§10).
 
 Next (decision D12): sweep a seeded gyro (and accel) bias offline through a GNSS-independent attitude estimator built from the logged raw IMU, giving the detectability of the consistent attacker as a function of IMU bias stability.
+
+### Offline gyro-bias sweep: a GNSS-independent attitude doesn't rescue the IMU-vs-GNSS feature
+
+`analysis/imu_bias_sweep.py` → `results/imu_bias_sweep.md`, `.png`. Same flights, feature and yardstick as the error budget, but the IMU is rotated with a **GNSS-independent** attitude estimated offline from the logged raw IMU (`analysis/gnssdefense/ahrs.py`: pure gyro integration, or accelerometer leveling with τ = 300 s), initialised from EKF2's attitude at arming, with a seeded gyro bias drift added (σ per axis 0–0.03 °/s; the IIM-42653 allows ±0.04 °/s per °C). **[SITL + offline]**
+
+| GNSS-independent attitude | Gyro bias drift σ | Tilt error RMS, healthy (max) | Healthy threshold | Consistent attacks separated |
+|---|---|---|---|---|
+| pure gyro integration | 0 (perfect gyro) | 0.16° (0.28°) | 4.1 m/s | 0 / 30 |
+| pure gyro integration | 0.001 °/s | 0.17° (0.68°) | 13 m/s | 0 / 30 |
+| pure gyro integration | 0.01 °/s | 0.25° (6.9°) | 131 m/s | 0 / 30 |
+| leveling, τ 300 s | 0 (perfect gyro) | 0.13° (0.16°) | 3.6 m/s | 0 / 30 |
+| leveling, τ 300 s | 0.01 °/s | 0.21° (3.2°) | 53 m/s | 0 / 30 |
+
+- **Even with a perfect gyro**, a simple GNSS-independent attitude stays at 0.13–0.16° tilt error (initialisation error; leveling is disturbed by the vehicle's own accelerations in turns, and shorter leveling time constants made it worse: 0.8° at τ = 30 s, 1.7° at τ = 10 s on a test flight). Seeing an attacker with fake acceleration *a* needs a tilt accuracy of about *a*/g: **0.01° for 0.1 m/s over a 60 s ramp, 0.1° for 1 m/s**.
+- **With realistic gyro drift it degrades quickly**: pure integration accumulates error over the whole flight (0.001 °/s alone gives up to 0.7°); the datasheet's temperature drift is 40× larger per °C.
+- **Conclusion for the ramped consistent attacker:** with IMU-vs-GNSS consistency features on this platform, its fake acceleration must exceed roughly g × the achievable tilt accuracy, i.e. **~0.02–0.05 m/s² even in the best case** (a ramp faster than ~1–3 m/s per minute). The attacks in the dataset with a 60 s ramp (≤ 0.033 m/s²) lie below or at that. This is the detectability limit Session 3 was asked to map, now based on the actual mechanism (attitude accuracy) rather than the refuted accelerometer-bias argument.
+- **Caveats:** valid for this feature family and these simple filters. A constant tilt error can partly be removed by high-pass filtering (only its variation within the window matters), so a refined detector may get somewhat closer, but not the ~10× needed for 0.1 m/s. **The consistent attacker without a ramp** has a different weakness, the velocity step at onset, visible in EKF2's GNSS velocity innovation (§9), not through the IMU. **The naive attacker** is visible in the GNSS position innovation (§10). Accelerometer bias was not injected here (optimistic).
