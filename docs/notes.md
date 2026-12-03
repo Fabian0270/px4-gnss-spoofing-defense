@@ -160,7 +160,9 @@ PX4 parameter names are limited to **16 characters**; the parameter parser rejec
 2. **Slow spoofing is physically indistinguishable from real GNSS error at first.** A 0.1 m/s drift can't be separated from a slowly wandering metre-level GNSS error until it has moved a few metres, i.e. roughly 20–30 s, however good the method. Detection time of slow attacks therefore has a floor set by the GNSS noise, and the **false-alarm rate on healthy flights is the key metric of the whole project**: any detector can be made fast by making it trigger-happy. The README must say this plainly.
 3. **Same evaluation window for both groups: mission start → land command.** Detection on attack flights is measured from the logged attack onset to the land command; false alarms on healthy flights are counted only in the same mission phase, and the false-alarm exposure (flight hours) is the time in that window, not arm-to-disarm. Takeoff, landing, ground effect and disarm cause different motion that could trigger alarms; including them in one group but not the other would bias the false-alarm rate. (`analysis/dataset_summary.py` reports the evaluation-window hours.) The pre-attack part of attack flights (mission start → onset) is also healthy data in the same window and may be added to the false-alarm exposure, counted the same way.
 
-### Hypothesis for Session 3: a detectability limit for the consistent attacker
+### Hypothesis for Session 3: a detectability limit for the consistent attacker (REFUTED, see §12)
+
+> **Refuted in Session 3.** The ~0.005 m/s² "variation" this hypothesis relies on is EKF2's estimation noise, not IMU error: the simulated IMU has no bias at all. The real limit is different and stronger (§12): EKF2 absorbs the consistent attack into its attitude estimate. Kept here as the record of the earlier reasoning.
 
 *From the speed-factor attack test (`docs/speed_factor_attack_test.md`), exploratory; to be tested on the full dataset.*
 
@@ -178,3 +180,25 @@ PX4 parameter names are limited to **16 characters**; the parameter parser rejec
 - At 1 m/s (below the limit) landing is detected normally. The one 2 m/s consistent flight that did land (`atk_consistentramp60_2_d0_sim`) is presumably a borderline case; not investigated.
 - **Relevance:** a consistent spoofer faster than the land detector's limit can keep a landed drone "flying" (armed, motors on). The Session 5 response (stop GNSS fusion, then descend) should remove this: without GNSS velocity, EKF2's horizontal velocity no longer follows the attacker. Session 5 should verify it.
 - **Dataset handling:** the 11 flights completed the mission and the full 240 s attack; the failure happened after the land command, outside the evaluation window. They are kept, with status `ok_landing_not_detected` and the runner's original error preserved (`datasets/dataset_full/postprocessing.txt`). The runner now handles this case itself (checks relative altitude, which isn't spoofed, then force-disarms and records `landing_detected: false`), so a regeneration needs no manual step. The runner change was verified in SITL after the full run: the same 2 m/s attack now ends as `ok_landing_not_detected` with a forced disarm on the ground 180 s after the land command.
+
+## 12. IMU realism and the IMU-vs-GNSS error budget (Session 3)
+
+**The simulated IMU has no bias.** `Tools/simulation/gz/models/x500_base/model.sdf` gives the IMU white Gaussian noise only (accel 0.00637 m/s², gyro 0.000873 rad/s per sample at 250 Hz, mean 0): no bias, no drift, no random walk. The noise matches the IIM-42653 named in the model's comments exactly (datasheet DS-000529 rev 1.1: 0.65 mg-rms, 0.05 °/s-rms at 100 Hz), but none of its bias terms do. **[source]**
+
+IIM-42653 bias specifications (DS-000529 rev 1.1, Tables 1–2, pp. 11–12): accel zero-g initial tolerance ±20 mg, change vs temperature **±0.15 mg/°C**; gyro initial ZRO ±0.5 °/s, ZRO change vs temperature **±0.04 °/s/°C**; scale factor ±0.5 %, cross-axis ±1 % (accel) / ±1.25 % (gyro). Bias instability: not listed. The initial offsets are removed by calibration and EKF2's bias estimation; what matters in flight is how much the biases *change* during it, mainly with temperature.
+
+**Error budget** (`analysis/imu_error_budget.py` → `results/imu_error_budget.md`; 20 healthy and 30 consistent-attack flights with realistic GNSS noise, perfect simulated IMU). Feature: the change in GNSS velocity over 60 s minus the change the IMU explains (specific force rotated to North/East and integrated). A consistent attacker's fake acceleration appears only in GNSS, so the feature should equal the drift rate at the end of a ramp. **[SITL]**
+
+| Attitude used to rotate the IMU | Attack signal vs. expected | Attacks separated from all healthy flights |
+|---|---|---|
+| **EKF2's** (what an onboard detector has) | noise: e.g. −0.19 for 0.1 m/s, +0.02 for 1 m/s, +0.08 for 2 m/s | **0 / 30** (healthy threshold 2.07 m/s) |
+| Simulator's **true** attitude (reference only) | as expected: +0.07 / +1.02 / +2.00 | 0/6 at 0.05–0.1 m/s, 3/6 at 0.3, **6/6 at ≥ 1 m/s** (threshold 0.31 m/s) |
+
+Findings:
+1. **EKF2 hides the consistent attack in its attitude estimate.** It fuses the spoofed GNSS velocity and explains the fake acceleration by a slightly tilted attitude (0.0017 m/s² ↔ 0.01°). A feature that rotates the IMU with EKF2's attitude reproduces the fake acceleration and cancels the signal. This is an **observability limit**, not a noise floor: any detector built on EKF2's outputs (innovations, attitude, bias estimates) inherits it.
+2. **EKF2's tilt error is 0.17–0.31° RMS in normal flight, even with a perfect IMU**, i.e. 0.029–0.052 m/s² of gravity leakage: 17–30× attack C's fake acceleration (0.0017 m/s²).
+3. **The physics allows detection** given a correct attitude: with the true attitude every consistent attack ≥ 1 m/s separates with this simple feature.
+4. **Consequence:** detecting the consistent attacker needs a **GNSS-independent attitude estimate** (gyro + accelerometer, no GNSS). Over a 60 s window its tilt drift is set by the **gyro bias**: 0.01 °/s → 0.6° → ~0.1 m/s² of leakage, 60× attack C. The datasheet allows ±0.04 °/s per °C of temperature change. So IMU realism decides the result, and for the **gyro**, not the accelerometer. Accel temperature drift (0.0015 m/s² per °C) is second-order against EKF2's tilt error.
+5. **The naive attacker is unaffected:** it shows directly in the GNSS position innovation (§10).
+
+Next (decision D12): sweep a seeded gyro (and accel) bias offline through a GNSS-independent attitude estimator built from the logged raw IMU, giving the detectability of the consistent attacker as a function of IMU bias stability.

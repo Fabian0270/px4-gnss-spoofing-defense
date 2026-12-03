@@ -73,3 +73,22 @@ Each entry: what was decided, why, and the alternatives considered. Newest last.
 How the batch runs and why the speed factor was considered at all:
 - **Fresh state:** `parameters.bson` and `dataman` are deleted before every scenario; scenario parameters come in via `PX4_PARAM_*` environment variables (supported by v1.18's `rcS`). No state leaks between runs.
 - **Speed factor check** (`results/speed_factor_check.md`): at a requested 4×, this PC reaches ~3.3× real time (8× gives no further gain). Compared with 1×, sensor and EKF2 fusion rates are identical, EKF2 innovation statistics agree within a few percent, and there are no logger dropouts or EKF2 faults. The flight path is the same shape but ~0.5 s out of phase (0.6 m RMS after alignment, vs 1.5 m realistic GPS noise); two 4× runs agree within 0.13 m.
+
+## Session 3: Analysis
+
+Decisions D12–D13 were taken after an LLM-council review (five independent advisors, anonymous peer review, synthesis) of the options listed under each.
+
+### D12. IMU realism: offline bias sweep + short closed-loop validation; keep the current dataset as "ideal IMU"
+- **Finding that triggered it:** the simulated IMU has no bias (`docs/notes.md` §12). Any IMU-based detector would look far better than on real hardware.
+- **What:** don't regenerate the full dataset at one datasheet bias value. Instead:
+  1. keep `datasets/dataset_full` as the **ideal-IMU condition** (its results are reported as such);
+  2. sweep seeded IMU errors (gyro and accel bias: per-flight offset plus slow drift; scale factor) **offline** on the logged raw IMU, from zero to worse than the IIM-42653 datasheet, and report detectability as a **curve against IMU bias stability**;
+  3. write patch 0003 (gyro **and** accel bias in the simulated IMU) only for a **short closed-loop validation batch** at 2–3 bias levels, to check effects offline injection can't reproduce (EKF2's own closed loop, and through it the naive detector's false alarms). Smoke-test at 4× first; stop if EKF2 doesn't converge.
+- **Why:** the result for the consistent attacker hinges on one quantity nobody knows for a specific vehicle: the IMU's bias stability. Regenerating 20 h at one datasheet value would turn a guess into a precise-looking headline; a curve answers "what IMU grade would be needed?" instead. The error budget (`results/imu_error_budget.md`) then showed the decisive term is **gyro** bias (through attitude), which the offline sweep handles through a GNSS-independent attitude estimator built from the raw IMU.
+- **Alternatives rejected:** (a) patch + regenerate the full dataset at datasheet values (~20 h; one assumed value); (b) report IMU-based results only as optimistic upper bounds (says nothing about real hardware); (c) patch, regenerate, then analyse (same as (a), plus 20 h idle).
+
+### D13. Held-out evaluation: lock the detector, then a fresh batch that is mostly varied healthy flight
+- **What:** Session 3 tunes on `datasets/dataset_full`. Before the Session 6 evaluation batch exists, the detector configuration and thresholds are committed (hash recorded). The evaluation batch is then generated with new seeds and is **mostly (~15 h) varied healthy flight**: other mission shapes, sustained turns, aggressive manoeuvres, gusts, takeoff/landing phases, independently drawn IMU bias per flight; plus a **thin attack subset** with new seeds as a sanity check. False-alarm bounds are reported with the effective number of independent samples (samples within a flight are correlated), and every rate with a confidence interval.
+- **Why:** given a threshold, detection time on attack flights is close to deterministic; what overfits is the **false-alarm rate**, and the current healthy data is one rectangle mission repeated. New seeds on the same mission would only test overfitting to seeds, not to the scenario.
+- **Alternatives rejected:** re-flying the full attack grid with new seeds (tests the wrong thing); generating tuning and evaluation data now (~40 h, no added credibility, and the healthy data would still lack variety); splitting the existing dataset (~5 h healthy per side, visibly weak false-alarm bounds).
+- **Also noted for Session 6:** attack-side cells hold 1–3 flights each, so detectability results are pooled across cells (or repeats added only where the curve is steep) and reported with confidence intervals.
